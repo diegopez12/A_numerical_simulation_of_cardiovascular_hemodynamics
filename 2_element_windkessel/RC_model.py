@@ -1,7 +1,7 @@
 from matplotlib.animation import FuncAnimation
 from matplotlib.patches import Circle
 from matplotlib.pyplot import show, subplot_mosaic, subplots
-from numpy import cbrt, ceil, exp, linspace, pi, searchsorted, sin
+from numpy import cbrt, exp, linspace, pi, searchsorted, sin
 from scipy.integrate import solve_ivp, trapezoid
 
 # To save the animation add FFMpegWriter to matplotlib.animation
@@ -9,16 +9,12 @@ from scipy.integrate import solve_ivp, trapezoid
 R = 1.08  # Peripheral resistance [mmHg s/mL]
 C = 1.75  # Compliance [mL/mmHg]
 SV = 70  # Stroke volume [mL]
-T = 0.8333  # Cardiac cycle duration
-t_s = 0.4 * T  # Systole duration
+T = 0.8333  # Cardiac cycle duration [s]
+t_s = 0.4 * T  # Systole duration [s]
 Q_max = (pi * SV) / (2 * t_s)  # Maximum flow rate for this Q(t)
 
-# I am starting the simulation at 5 time constants to ensure that
-# the initial transient has decayed and the system is in a steady
-# state.
-
 N_beats = 30  # Number of beats to simulate
-t_start = 5 * R * C
+t_start = 0
 t_end = t_start + N_beats * T
 
 fps = 30
@@ -27,9 +23,8 @@ step = resolution // fps
 t = linspace(t_start, t_end, int((t_end - t_start) * resolution) + 1)
 
 
-# Unidirectional pulse wave (half sine) for aortic flow
 def Q(t):
-    # First aproximation of aortic flow (half sine while
+    # First approximation of aortic flow (half sine while
     # systole and zero during diastole)
     t_c = t % T
     if t_c < t_s:
@@ -38,7 +33,7 @@ def Q(t):
         return 0.0  # Diastole
 
 
-# Windkessel model 2 elements
+# Two-element Windkessel model
 def f(t, P):
     return Q(t) / C - P / (R * C)
 
@@ -64,8 +59,9 @@ ax2.sharex(ax1)
 r = lambda P: cbrt(3 * C * P / (4 * pi))  # sphere volume = C·P
 ball = Circle((0, 0), r(sol.y[0].max()), color="red")
 ax3.add_patch(ball)
+P_ss = sol.y[0][t >= t_end - T]
 ax3.add_patch(
-    Circle((0, 0), r(sol.y[0].min()), fill=False, ls="--")
+    Circle((0, 0), r(P_ss.min()), fill=False, ls="--")
 )  # reference: diastolic size
 
 lim = 1.2 * r(sol.y[0].max())
@@ -78,9 +74,7 @@ ax3.axis("off")
 (line_Q,) = ax1.plot([], [])
 (line_P,) = ax2.plot([], [])
 
-# Limits are fixed to avoid rescaling during the animation
 ax1.set_ylim(-0.05 * Q_max, 1.1 * Q_max)
-ax2.set_ylim(sol.y[0].min() - 2, sol.y[0].max() + 2)
 
 # Flow vs time
 ax1.set_ylabel("Q [mL/s]")
@@ -103,6 +97,9 @@ def animate(frame):
     line_Q.set_data(t[j0 : i + 1], Q_int[j0 : i + 1])
     line_P.set_data(sol.t[j0 : i + 1], sol.y[0][j0 : i + 1])
     ax1.set_xlim(t_now - window, t_now)  # scroll (sharex moves ax2 too)
+    ax2.set_ylim(
+        sol.y[0][j0 : i + 1].min() - 2, sol.y[0][j0 : i + 1].max() + 2
+    )  # Auto rescale y-axis
     ball.set_radius(r(sol.y[0][i]))
     return line_Q, line_P, ball
 
@@ -127,38 +124,36 @@ ani = FuncAnimation(
 # )
 # print("\nSaved!")
 
-show()
-
 # ------------------------------------------------------------------------
 
-# Figure 2:Pressure vs time (1 beat) compared to exp aproximation
-# Westerhoff
+# Figure 2: Pressure vs time (1 beat) compared to exp aproximation
+# Westerhof
 
-k = int(ceil(t_start / T))  # first complete beat
+k = N_beats - 1  # Last beat (steady state)
 t0 = k * T  # start of that beat
 t_es = t0 + t_s  # aortic valve closes
 t_ed = t0 + T  # end of diastole
 
 # Simulated beat
 t_beat = linspace(t0, t_ed, 500)
-P_beat = sol.sol(t_beat)[0]  # this generates with dense_output=True
-# and it returns the value of P at the requested time
+P_beat = sol.sol(t_beat)[0]  # Only available because
+# dense_output=True; evaluates P at any requested time.
 
 # Westerhof prediction, diastole only
 P_es = sol.sol(t_es)[0]
 t_dia = linspace(t_es, t_ed, 200)
 P_exp = P_es * exp(-(t_dia - t_es) / (R * C))
 
-# Comparasion of the simulated beat with clinic parameters
+# Comparison of the simulated beat with clinical parameters
 P_sys = P_beat.max()  # systolic pressure
 P_dia = P_beat.min()  # diastolic pressure
-PP = P_sys - P_dia  # pulse pressure (amplitude)
-MAP = trapezoid(P_beat, t_beat) / T
+PP = P_sys - P_dia  # pulse pressure
+MAP = trapezoid(P_beat, t_beat) / T  # mean arterial pressure
 MAP_ref = 90  # mmHg
 PP_ref = 40  # mmHg
 
 print(f"Reference: MAP={MAP_ref:.1f} mmHg (120/80), PP={PP_ref:.1f} mmHg")
-print(f"Simulated: MAP={MAP:.1f} mmHg ({P_sys:.0f}/{P_dia:.0f}), PP={PP:.1f} mmHg")
+print(f"Simulated: MAP={MAP:.1f} mmHg ({P_sys:.1f}/{P_dia:.1f}), PP={PP:.1f} mmHg")
 
 
 fig2, ax = subplots()
